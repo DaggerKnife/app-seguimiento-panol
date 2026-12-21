@@ -32,8 +32,36 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (!raw) {
+      const initial = { ...DEFAULT_SETTINGS };
+      // Persistir credenciales preconfiguradas del APK inicial para que sobrevivan futuras OTAs sin secretos
+      if (initial.scriptUrl && initial.apiToken) {
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(initial));
+        } catch {
+          // Ignorar si storage está bloqueado
+        }
+      }
+      return initial;
+    }
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const merged: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      scriptUrl: parsed.scriptUrl?.trim() || DEFAULT_SETTINGS.scriptUrl,
+      apiToken: parsed.apiToken?.trim() || DEFAULT_SETTINGS.apiToken,
+    };
+    if (
+      (!parsed.scriptUrl?.trim() && merged.scriptUrl) ||
+      (!parsed.apiToken?.trim() && merged.apiToken)
+    ) {
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // Ignorar si storage está bloqueado
+      }
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -531,8 +559,9 @@ export async function saveUsuario(input: UsuarioInput): Promise<Usuario> {
   const existing = input.id ? await db.usuarios.get(input.id) : undefined;
   let passwordHash = existing?.password_hash || '';
 
-  if (input.plainPassword && input.plainPassword.trim()) {
-    passwordHash = await hashUserPassword(normUser, input.plainPassword);
+  const cleanPlainPass = input.plainPassword?.trim() || '';
+  if (cleanPlainPass) {
+    passwordHash = await hashUserPassword(normUser, cleanPlainPass);
   } else if (!passwordHash) {
     throw new Error('Debes ingresar una contraseña para el nuevo usuario.');
   } else if (existing && existing.usuario !== normUser) {
@@ -575,7 +604,8 @@ export async function authenticateLocalUser(
   plainPassword: string
 ): Promise<{ ok: boolean; user?: Usuario; error?: string }> {
   const norm = normalizeUsername(username);
-  if (!norm || !plainPassword) {
+  const cleanPass = plainPassword.trim();
+  if (!norm || !cleanPass) {
     return { ok: false, error: 'Ingresa usuario y contraseña.' };
   }
   const list = await db.usuarios.filter((u) => !u.deleted && u.usuario === norm).toArray();
@@ -586,7 +616,7 @@ export async function authenticateLocalUser(
   if (!found.activo) {
     return { ok: false, error: 'Este usuario está desactivado.' };
   }
-  const hash = await hashUserPassword(norm, plainPassword);
+  const hash = await hashUserPassword(norm, cleanPass);
   if (hash !== found.password_hash) {
     return { ok: false, error: 'Contraseña incorrecta.' };
   }

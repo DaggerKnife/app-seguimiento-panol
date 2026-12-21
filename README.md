@@ -34,6 +34,16 @@ cd android
 ```
 *(También se compila automáticamente vía GitHub Actions → `Build Android APK`, generando el artefacto `MiPanol-APK`.)*
 
-### Opción B — PWA vía GitHub Pages
+### Opción B — PWA vía GitHub Pages (Android e iPhone)
 1. Sube el proyecto a GitHub (`main`) y activa **Settings → Pages → Source: GitHub Actions**.
-2. Abre la URL HTTPS en Chrome de Android → menú `⋮` → **Instalar aplicación**.
+2. Abre la URL HTTPS en Chrome (Android) o Safari (iPhone → Compartir → **Agregar a pantalla de inicio**).
+
+## 4. Publicar Actualizaciones Automáticas (OTA + APK)
+El APK incluye auto-actualización híbrida (`@capgo/capacitor-updater` + fallback APK) conectada a **GitHub Releases** de `DaggerKnife/app-seguimiento-panol`:
+1. Sube la versión en `package.json` y `src/config/appVersion.ts` (ej. `1.1.1`). *(Sube `versionCode` en `android/app/build.gradle` y `APP_NATIVE_VERSION` solo si agregas un plugin nativo nuevo).*
+2. Crea y empuja el tag:
+   ```bash
+   git add . && git commit -m "chore: release v1.1.1"
+   git tag v1.1.1 && git push origin main --tags
+   ```
+3. GitHub Actions (`.github/workflows/release.yml`) publicará automáticamente `dist-bundle.zip`, `MiPanol.apk` y `version.json`. La próxima vez que tu equipo abra el APK, se actualizará solo.

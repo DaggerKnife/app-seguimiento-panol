@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { useCallback, useEffect, useState } from 'react';
 import { ArticuloModal } from './components/ArticuloModal';
 import { BottomNav, type NavTab } from './components/BottomNav';
 import { ConsumibleModal } from './components/ConsumibleModal';
@@ -7,7 +8,9 @@ import { MovimientoConsumibleModal } from './components/MovimientoConsumibleModa
 import { PersonaModal } from './components/PersonaModal';
 import { SalidaModal } from './components/SalidaModal';
 import { TopBar } from './components/TopBar';
+import { UpdateOverlay, type UpdateOverlayState } from './components/UpdateOverlay';
 import { UsuarioModal } from './components/UsuarioModal';
+import { APP_NATIVE_VERSION, APP_WEB_VERSION } from './config/appVersion';
 import { useAppData } from './hooks/useAppData';
 import { AjustesPage } from './pages/AjustesPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -15,6 +18,12 @@ import { InventarioPage } from './pages/InventarioPage';
 import { LoginPage } from './pages/LoginPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { SalidasPage } from './pages/SalidasPage';
+import {
+  applyOtaUpdate,
+  checkForAppUpdate,
+  getInstalledVersionLabel,
+  type RemoteReleaseInfo,
+} from './services/updateService';
 import type {
   Articulo,
   Consumible,
@@ -95,26 +104,142 @@ export function App() {
   const [editingUsuario, setEditingUsuario] = useState<Usuario | null>(null);
   const [selfPasswordOnly, setSelfPasswordOnly] = useState(false);
 
+  // Estado del auto-actualizador híbrido (Opción 1 OTA + Opción 2 APK)
+  const [installedVersion, setInstalledVersion] = useState(APP_WEB_VERSION);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateOverlay, setUpdateOverlay] = useState<UpdateOverlayState>({
+    phase: 'hidden',
+    progress: 0,
+    release: null,
+    errorMessage: null,
+  });
+
+  const runOtaDownload = useCallback(async (release: RemoteReleaseInfo) => {
+    setUpdateOverlay({
+      phase: 'downloading-ota',
+      progress: 5,
+      release,
+      errorMessage: null,
+    });
+    try {
+      await applyOtaUpdate(release, (percent) => {
+        setUpdateOverlay((prev) => ({ ...prev, progress: percent }));
+      });
+    } catch (err) {
+      setUpdateOverlay({
+        phase: 'error',
+        progress: 0,
+        release,
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo descargar la actualización automática.',
+      });
+    }
+  }, []);
+
+  const handleCheckUpdates = useCallback(
+    async (manual = false) => {
+      if (checkingUpdate) return;
+      setCheckingUpdate(true);
+      try {
+        const outcome = await checkForAppUpdate(manual ? 8000 : 4000);
+        setInstalledVersion(outcome.currentVersion);
+
+        if (outcome.status === 'ota-available') {
+          await runOtaDownload(outcome.release);
+          return;
+        }
+
+        if (outcome.status === 'apk-required') {
+          setUpdateOverlay({
+            phase: 'apk-available',
+            progress: 0,
+            release: outcome.release,
+            errorMessage: null,
+          });
+          return;
+        }
+
+        if (manual) {
+          showToast(
+            outcome.message,
+            outcome.status === 'up-to-date' ? 'success' : outcome.status === 'error' ? 'error' : 'info'
+          );
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [checkingUpdate, runOtaDownload, showToast]
+  );
+
+  useEffect(() => {
+    void getInstalledVersionLabel().then(setInstalledVersion);
+    if (Capacitor.isNativePlatform() && navigator.onLine) {
+      void handleCheckUpdates(false);
+    }
+    // Solo al iniciar la app
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleDownloadApk = useCallback(() => {
+    const url = updateOverlay.release?.apkUrl;
+    if (!url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, [updateOverlay.release]);
+
+  const handleDismissUpdate = useCallback(() => {
+    setUpdateOverlay({
+      phase: 'hidden',
+      progress: 0,
+      release: null,
+      errorMessage: null,
+    });
+  }, []);
+
   const isConfigured = Boolean(settings.scriptUrl.trim() && settings.apiToken.trim());
+
+  const updateOverlayEl = (
+    <UpdateOverlay
+      state={updateOverlay}
+      currentVersion={installedVersion}
+      onRetryOta={() => {
+        if (updateOverlay.release) {
+          void runOtaDownload(updateOverlay.release);
+        } else {
+          void handleCheckUpdates(true);
+        }
+      }}
+      onDownloadApk={handleDownloadApk}
+      onDismiss={handleDismissUpdate}
+    />
+  );
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-900 text-sm text-slate-300">
-        Cargando Mi Pañol...
-      </div>
+      <>
+        {updateOverlayEl}
+        <div className="flex min-h-screen items-center justify-center bg-slate-900 text-sm text-slate-300">
+          Cargando Mi Pañol...
+        </div>
+      </>
     );
   }
 
   if (!session) {
     return (
-      <LoginPage
-        hasLocalUsers={usuarios.length > 0}
-        settings={settings}
-        isOnline={isOnline}
-        onLogin={login}
-        onCreateInitialAdmin={createInitialAdmin}
-        onSaveSettings={updateSettings}
-      />
+      <>
+        {updateOverlayEl}
+        <LoginPage
+          hasLocalUsers={usuarios.length > 0}
+          settings={settings}
+          isOnline={isOnline}
+          onLogin={login}
+          onCreateInitialAdmin={createInitialAdmin}
+          onSaveSettings={updateSettings}
+        />
+      </>
     );
   }
 
@@ -201,6 +326,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      {updateOverlayEl}
       <TopBar
         title={TAB_TITLES[activeTab]}
         session={session}
@@ -304,6 +430,10 @@ export function App() {
             articulos={articulos}
             salidas={salidas}
             consumibles={consumibles}
+            appVersion={installedVersion}
+            nativeBuild={APP_NATIVE_VERSION}
+            checkingUpdate={checkingUpdate}
+            onCheckUpdates={() => void handleCheckUpdates(true)}
             onSaveSettings={updateSettings}
             onSyncNow={() => void syncNow(false)}
             onDataSeeded={(msg) => void notifyLocalMutation(msg)}

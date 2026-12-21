@@ -1,8 +1,11 @@
 import {
   CheckCircle2,
+  Copy,
   Download,
   KeyRound,
+  Link2,
   LogOut,
+  MessageCircle,
   Pencil,
   Plus,
   QrCode,
@@ -30,6 +33,11 @@ import type {
   Salida,
   Usuario,
 } from '../types/models';
+import {
+  buildConnectionInviteMessage,
+  copyTextToClipboard,
+  encodeConnectionCode,
+} from '../utils/connectionCode';
 import { downloadTextFile, toCsv, todayISO } from '../utils/format';
 
 interface AjustesPageProps {
@@ -42,6 +50,10 @@ interface AjustesPageProps {
   articulos: Articulo[];
   salidas: Salida[];
   consumibles: Consumible[];
+  appVersion: string;
+  nativeBuild: number;
+  checkingUpdate: boolean;
+  onCheckUpdates: () => void;
   onSaveSettings: (partial: Partial<AppSettings>) => AppSettings;
   onSyncNow: () => void;
   onDataSeeded: (msg: string) => void;
@@ -63,6 +75,10 @@ export function AjustesPage({
   articulos,
   salidas,
   consumibles,
+  appVersion,
+  nativeBuild,
+  checkingUpdate,
+  onCheckUpdates,
   onSaveSettings,
   onSyncNow,
   onDataSeeded,
@@ -97,6 +113,32 @@ export function AjustesPage({
     } finally {
       setTesting(false);
     }
+  };
+
+  const hasSheetCreds = Boolean(scriptUrl.trim() && apiToken.trim());
+
+  const handleCopyConnectionCode = async () => {
+    if (!hasSheetCreds) {
+      onToast('Configura primero la URL y Token de Google Sheets.', 'error');
+      return;
+    }
+    const code = encodeConnectionCode(scriptUrl, apiToken);
+    const copied = await copyTextToClipboard(code);
+    onToast(
+      copied
+        ? 'Código de conexión copiado. Pégalo en el otro teléfono al iniciar sesión.'
+        : 'No se pudo copiar automáticamente al portapapeles.',
+      copied ? 'success' : 'error'
+    );
+  };
+
+  const handleShareConnectionWhatsApp = () => {
+    if (!hasSheetCreds) {
+      onToast('Configura primero la URL y Token de Google Sheets.', 'error');
+      return;
+    }
+    const msg = buildConnectionInviteMessage(scriptUrl, apiToken);
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleSeed = async () => {
@@ -395,6 +437,37 @@ export function AjustesPage({
               </strong>
             </span>
           </div>
+
+          {hasSheetCreds && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                <Link2 className="h-3.5 w-3.5 text-teal-600" />
+                Vincular otro dispositivo (1 toque)
+              </div>
+              <p className="text-[11px] text-teal-800/80">
+                Comparte este código con otro teléfono para conectarlo al mismo Google Sheet sin
+                escribir la URL ni el token manualmente.
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyConnectionCode()}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white border border-teal-200 px-3 py-2 text-xs font-bold text-teal-800 active:scale-95"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copiar código
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareConnectionWhatsApp}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white active:scale-95"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  WhatsApp
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
@@ -488,6 +561,27 @@ export function AjustesPage({
           </div>
         </div>
       )}
+
+      {/* Versión y Actualizaciones */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Versión de Mi Pañol</h2>
+            <p className="text-xs text-slate-500">
+              v{appVersion} · Build nativo {nativeBuild} · Auto-actualización activa
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCheckUpdates}
+            disabled={checkingUpdate}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 active:scale-95 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-teal-600 ${checkingUpdate ? 'animate-spin' : ''}`} />
+            {checkingUpdate ? 'Buscando...' : 'Buscar'}
+          </button>
+        </div>
+      </div>
 
       {/* Nota QR / NFC futuro */}
       <div className="rounded-2xl border border-slate-200 bg-slate-100/70 p-4 text-xs text-slate-600 space-y-1">

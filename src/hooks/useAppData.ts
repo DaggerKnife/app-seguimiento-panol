@@ -180,7 +180,12 @@ export function useAppData() {
       await refreshLocal();
       showToast(res.message, 'success');
       const current = loadSettings();
-      if (current.autoSync && navigator.onLine && current.scriptUrl.trim() && current.apiToken.trim()) {
+      if (
+        (current.autoSync || !current.lastSyncAt) &&
+        navigator.onLine &&
+        current.scriptUrl.trim() &&
+        current.apiToken.trim()
+      ) {
         void syncNow(true);
       }
       return { ok: true, message: res.message };

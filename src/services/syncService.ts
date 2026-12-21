@@ -261,17 +261,19 @@ export interface LoginResult {
 
 export async function loginUser(username: string, plainPassword: string): Promise<LoginResult> {
   const norm = normalizeUsername(username);
-  if (!norm || !plainPassword) {
+  const cleanPass = plainPassword.trim();
+  if (!norm || !cleanPass) {
     return { ok: false, message: 'Ingresa tu usuario y contraseña.' };
   }
 
   const settings = loadSettings();
   const hasSheet = Boolean(settings.scriptUrl.trim() && settings.apiToken.trim());
+  let onlineError: string | null = null;
 
   // 1. Intentar autenticación online contra Google Sheets si está configurado y hay internet
   if (hasSheet && navigator.onLine) {
     try {
-      const passwordHash = await hashUserPassword(norm, plainPassword);
+      const passwordHash = await hashUserPassword(norm, cleanPass);
       const res = await postToAppsScript(settings.scriptUrl, {
         action: 'login',
         token: settings.apiToken.trim(),
@@ -294,13 +296,16 @@ export async function loginUser(username: string, plainPassword: string): Promis
       if (res.error) {
         return { ok: false, message: res.error };
       }
-    } catch {
-      // Falló red / endpoint: intentar fallback offline si ya había usuarios locales
+    } catch (err) {
+      onlineError =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para validar tu cuenta.';
     }
   }
 
   // 2. Fallback / Modo offline contra IndexedDB local
-  const localRes = await authenticateLocalUser(norm, plainPassword);
+  const localRes = await authenticateLocalUser(norm, cleanPass);
   if (localRes.ok && localRes.user) {
     return {
       ok: true,
@@ -309,6 +314,30 @@ export async function loginUser(username: string, plainPassword: string): Promis
       message: hasSheet
         ? `Sesión offline iniciada (${localRes.user.nombre}).`
         : `Bienvenido/a, ${localRes.user.nombre}.`,
+    };
+  }
+
+  // 3. Mensajes diagnósticos claros según la causa real
+  if (onlineError) {
+    return {
+      ok: false,
+      message: `Error al conectar con Google Sheets: ${onlineError}`,
+    };
+  }
+
+  if (hasSheet && !navigator.onLine) {
+    return {
+      ok: false,
+      message:
+        'Sin conexión a internet y este usuario aún no ha iniciado sesión en este dispositivo. Conéctate a internet para el primer ingreso.',
+    };
+  }
+
+  if (!hasSheet) {
+    return {
+      ok: false,
+      message:
+        'Este dispositivo aún no está conectado a Google Sheets. Toca "Conectar Google Sheet antes de entrar" y pega el código de conexión.',
     };
   }
 

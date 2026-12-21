@@ -2,9 +2,11 @@ import {
   Boxes,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   LogIn,
   ShieldCheck,
   UserPlus,
@@ -13,6 +15,7 @@ import {
 import { useState } from 'react';
 import { testConnection } from '../services/syncService';
 import type { AppSettings } from '../types/models';
+import { decodeConnectionCode } from '../utils/connectionCode';
 
 interface LoginPageProps {
   hasLocalUsers: boolean;
@@ -49,6 +52,7 @@ export function LoginPage({
 
   // Panel desplegable para conectar Google Sheets antes de entrar (útil en teléfono nuevo)
   const [showSheetConfig, setShowSheetConfig] = useState(false);
+  const [quickCode, setQuickCode] = useState('');
   const [scriptUrl, setScriptUrl] = useState(settings.scriptUrl);
   const [apiToken, setApiToken] = useState(settings.apiToken);
   const [sheetStatus, setSheetStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -69,38 +73,87 @@ export function LoginPage({
   const handleSubmitSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    if (password.length < 4) {
+    const cleanPass = password.trim();
+    if (cleanPass.length < 4) {
       setErrorMsg('La contraseña debe tener al menos 4 caracteres.');
       return;
     }
-    if (password !== confirmPassword) {
+    if (cleanPass !== confirmPassword.trim()) {
       setErrorMsg('Las contraseñas no coinciden.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await onCreateInitialAdmin(usuario, nombre || 'Administrador', password);
+      const res = await onCreateInitialAdmin(usuario, nombre || 'Administrador', cleanPass);
       if (!res.ok) setErrorMsg(res.message);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSaveAndTestSheet = async () => {
+  const applyAndTestSheet = async (targetUrl: string, targetToken: string) => {
+    const cleanUrl = targetUrl.trim();
+    const cleanToken = targetToken.trim();
+    setScriptUrl(cleanUrl);
+    setApiToken(cleanToken);
     setTestingSheet(true);
     setSheetStatus(null);
+    setErrorMsg(null);
     try {
       onSaveSettings({
-        scriptUrl: scriptUrl.trim(),
-        apiToken: apiToken.trim(),
+        scriptUrl: cleanUrl,
+        apiToken: cleanToken,
       });
-      const res = await testConnection(scriptUrl, apiToken);
+      const res = await testConnection(cleanUrl, cleanToken);
       setSheetStatus({ ok: res.ok, text: res.message });
       if (res.ok) {
         setMode('login');
+        setUsuario((prev) => (prev === 'admin' && !hasLocalUsers ? '' : prev));
       }
     } finally {
       setTestingSheet(false);
+    }
+  };
+
+  const handleSaveAndTestSheet = async () => {
+    await applyAndTestSheet(scriptUrl, apiToken);
+  };
+
+  const handleConnectWithQuickCode = async (rawCode?: string) => {
+    const source = rawCode ?? quickCode;
+    const decoded = decodeConnectionCode(source);
+    if (!decoded) {
+      setSheetStatus({
+        ok: false,
+        text: 'Código inválido. Pide al Admin que copie el código desde Ajustes → Vincular otro dispositivo.',
+      });
+      return;
+    }
+    setQuickCode('');
+    await applyAndTestSheet(decoded.scriptUrl, decoded.apiToken);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard?.readText) {
+        setSheetStatus({
+          ok: false,
+          text: 'Pega el código manualmente en el recuadro y presiona "Conectar con código".',
+        });
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setSheetStatus({ ok: false, text: 'El portapapeles está vacío.' });
+        return;
+      }
+      setQuickCode(text.trim());
+      await handleConnectWithQuickCode(text);
+    } catch {
+      setSheetStatus({
+        ok: false,
+        text: 'Mantén presionado el recuadro para pegar el código y luego toca "Conectar con código".',
+      });
     }
   };
 
@@ -332,31 +385,82 @@ export function LoginPage({
             </button>
 
             {showSheetConfig && (
-              <div className="mt-3 space-y-2.5 rounded-2xl bg-slate-50 p-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    URL Apps Script (/exec)
-                  </label>
+              <div className="mt-3 space-y-3 rounded-2xl bg-slate-50 p-3">
+                {/* Código de conexión rápida (1 toque) */}
+                <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/60 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-900">
+                      <Link2 className="h-3.5 w-3.5 text-teal-600" />
+                      Código de conexión rápida
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteFromClipboard()}
+                      disabled={testingSheet}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-teal-700 shadow-2xs active:scale-95 disabled:opacity-50"
+                    >
+                      <ClipboardPaste className="h-3 w-3" />
+                      Pegar
+                    </button>
+                  </div>
                   <input
-                    type="url"
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    value={scriptUrl}
-                    onChange={(e) => setScriptUrl(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs outline-none focus:border-teal-500"
+                    type="text"
+                    placeholder="Pega MIPANOL1:... o el mensaje de WhatsApp"
+                    value={quickCode}
+                    onChange={(e) => setQuickCode(e.target.value)}
+                    className="w-full rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-xs outline-none focus:border-teal-500"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectWithQuickCode()}
+                    disabled={testingSheet || !quickCode.trim()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-teal-600 py-2 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    {testingSheet ? 'Conectando...' : 'Conectar con código'}
+                  </button>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    API Token
-                  </label>
-                  <input
-                    type="password"
-                    placeholder="Token secreto"
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs outline-none focus:border-teal-500"
-                  />
+
+                {/* Configuración manual URL + Token */}
+                <div className="space-y-2 border-t border-slate-200 pt-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    O ingresar manualmente
+                  </p>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                      URL Apps Script (/exec)
+                    </label>
+                    <input
+                      type="url"
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      value={scriptUrl}
+                      onChange={(e) => setScriptUrl(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                      API Token
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="Token secreto"
+                      value={apiToken}
+                      onChange={(e) => setApiToken(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAndTestSheet()}
+                    disabled={testingSheet}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    {testingSheet ? 'Probando conexión...' : 'Guardar y probar conexión'}
+                  </button>
                 </div>
+
                 {sheetStatus && (
                   <p
                     className={`text-[11px] font-semibold ${
@@ -366,15 +470,6 @@ export function LoginPage({
                     {sheetStatus.text}
                   </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void handleSaveAndTestSheet()}
-                  disabled={testingSheet}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
-                >
-                  <Wifi className="h-3.5 w-3.5" />
-                  {testingSheet ? 'Probando conexión...' : 'Guardar y probar conexión'}
-                </button>
               </div>
             )}
           </div>
