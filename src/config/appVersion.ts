@@ -5,7 +5,7 @@
  * - APP_NATIVE_VERSION: versión entera del shell Android (coincide con versionCode en android/app/build.gradle).
  *   Solo se sube cuando se agregan plugins nativos o permisos Android (dispara aviso APK - Opción 2).
  */
-export const APP_WEB_VERSION = '1.1.2';
+export const APP_WEB_VERSION = '1.1.3';
 export const APP_NATIVE_VERSION = 3;
 
 export const DEFAULT_UPDATE_MANIFEST_URL =
