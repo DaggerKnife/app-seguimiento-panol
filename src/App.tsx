@@ -1,5 +1,7 @@
+import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppLockScreen } from './components/AppLockScreen';
 import { ArticuloModal } from './components/ArticuloModal';
 import { BottomNav, type NavTab } from './components/BottomNav';
 import { ConsumibleModal } from './components/ConsumibleModal';
@@ -18,6 +20,10 @@ import { InventarioPage } from './pages/InventarioPage';
 import { LoginPage } from './pages/LoginPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { SalidasPage } from './pages/SalidasPage';
+import {
+  authenticateWithDeviceSecurity,
+  isDeviceSecurityAvailable,
+} from './services/biometricService';
 import {
   applyOtaUpdate,
   checkForAppUpdate,
@@ -103,6 +109,101 @@ export function App() {
   const [usuarioModalOpen, setUsuarioModalOpen] = useState(false);
   const [editingUsuario, setEditingUsuario] = useState<Usuario | null>(null);
   const [selfPasswordOnly, setSelfPasswordOnly] = useState(false);
+
+  // Estado de bloqueo biométrico / PIN / patrón del dispositivo
+  const isNative = Capacitor.isNativePlatform();
+  const [deviceLocked, setDeviceLocked] = useState(() => isNative && settings.biometricLock);
+  const [biometricPrompting, setBiometricPrompting] = useState(false);
+  const [biometricError, setBiometricError] = useState<string | null>(null);
+  const biometricInProgressRef = useRef(false);
+  const lastUnlockedAtRef = useRef(0);
+  const backgroundedAtRef = useRef<number | null>(null);
+  const biometricEnabledRef = useRef(settings.biometricLock);
+  biometricEnabledRef.current = settings.biometricLock;
+
+  const triggerDeviceUnlock = useCallback(async () => {
+    if (!Capacitor.isNativePlatform()) {
+      setDeviceLocked(false);
+      return;
+    }
+    if (biometricInProgressRef.current) return;
+
+    biometricInProgressRef.current = true;
+    setBiometricPrompting(true);
+    setBiometricError(null);
+    try {
+      const available = await isDeviceSecurityAvailable();
+      if (!available) {
+        // El teléfono no tiene huella ni PIN/patrón configurado: no bloquear al usuario
+        lastUnlockedAtRef.current = Date.now();
+        setDeviceLocked(false);
+        return;
+      }
+
+      const res = await authenticateWithDeviceSecurity();
+      if (res.ok) {
+        lastUnlockedAtRef.current = Date.now();
+        setDeviceLocked(false);
+        setBiometricError(null);
+      } else {
+        setDeviceLocked(true);
+        setBiometricError(res.message || 'Verifica tu identidad para ingresar.');
+      }
+    } finally {
+      setBiometricPrompting(false);
+      // Pequeña ventana para ignorar el appStateChange(true) que dispara Android al cerrar AuthActivity
+      window.setTimeout(() => {
+        biometricInProgressRef.current = false;
+      }, 800);
+    }
+  }, []);
+
+  // Pedir huella / clave inmediatamente al abrir la app
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    if (!settings.biometricLock) {
+      setDeviceLocked(false);
+      return;
+    }
+    void triggerDeviceUnlock();
+    // Solo al arranque inicial
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Volver a pedir huella / clave si la app pasó >15s en segundo plano
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    let removeListener: (() => Promise<void>) | null = null;
+
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (!active || !biometricEnabledRef.current) return;
+      if (biometricInProgressRef.current) return;
+
+      if (!isActive) {
+        backgroundedAtRef.current = Date.now();
+      } else {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        const sinceUnlock = Date.now() - lastUnlockedAtRef.current;
+        if (bgAt && Date.now() - bgAt > 15_000 && sinceUnlock > 2000) {
+          setDeviceLocked(true);
+          void triggerDeviceUnlock();
+        }
+      }
+    }).then((handle) => {
+      if (active) {
+        removeListener = () => handle.remove();
+      } else {
+        void handle.remove();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (removeListener) void removeListener();
+    };
+  }, [triggerDeviceUnlock]);
 
   // Estado del auto-actualizador híbrido (Opción 1 OTA + Opción 2 APK)
   const [installedVersion, setInstalledVersion] = useState(APP_WEB_VERSION);
@@ -216,10 +317,19 @@ export function App() {
     />
   );
 
+  const lockOverlayEl = deviceLocked ? (
+    <AppLockScreen
+      authenticating={biometricPrompting}
+      errorMessage={biometricError}
+      onUnlock={() => void triggerDeviceUnlock()}
+    />
+  ) : null;
+
   if (loading) {
     return (
       <>
         {updateOverlayEl}
+        {lockOverlayEl}
         <div className="flex min-h-screen items-center justify-center bg-slate-900 text-sm text-slate-300">
           Cargando Mi Pañol...
         </div>
@@ -231,6 +341,7 @@ export function App() {
     return (
       <>
         {updateOverlayEl}
+        {lockOverlayEl}
         <LoginPage
           hasLocalUsers={usuarios.length > 0}
           settings={settings}
@@ -327,6 +438,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {updateOverlayEl}
+      {lockOverlayEl}
       <TopBar
         title={TAB_TITLES[activeTab]}
         session={session}

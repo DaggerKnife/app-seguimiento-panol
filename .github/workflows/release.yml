@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       min_native_version:
-        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 3)'
+        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 4)'
         required: false
-        default: '3'
+        default: '4'
       mandatory:
         description: '¿Forzar descarga de APK cuando se requiera cambio nativo?'
         required: false
@@ -113,8 +113,8 @@ jobs:
             const tag = process.env.REL_TAG;
             const manifest = {
               version: process.env.REL_VERSION,
-              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 3,
-              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 3,
+              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 4,
+              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 4,
               bundleUrl: `https://github.com/${repo}/releases/download/${tag}/dist-bundle.zip`,
               bundleChecksum: process.env.REL_CHECKSUM || "",
               apkUrl: `https://github.com/${repo}/releases/download/${tag}/MiPanol.apk`,

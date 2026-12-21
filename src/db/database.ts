@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   scriptUrl: (import.meta.env.VITE_GSHEET_URL as string | undefined)?.trim() || '',
   apiToken: (import.meta.env.VITE_GSHEET_TOKEN as string | undefined)?.trim() || '',
   autoSync: true,
+  biometricLock: true,
   currencyCode: 'CLP',
   currencySymbol: '$',
   lastSyncAt: null,

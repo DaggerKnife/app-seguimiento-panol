@@ -1,4 +1,5 @@
 import {
+  ArchiveRestore,
   ArrowLeftRight,
   Droplets,
   PackageMinus,
@@ -6,6 +7,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SprayCan,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -137,20 +139,22 @@ export function InventarioPage({
             setSubTab('retornables');
             setCatFilter('Todas');
           }}
-          className={`rounded-xl py-2 text-xs font-bold transition-all ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all ${
             subTab === 'retornables' ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600'
           }`}
         >
-          🎀 Retornables ({articuloBalances.length})
+          <ArchiveRestore className="h-3.5 w-3.5 shrink-0" />
+          <span>Retornables ({articuloBalances.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setSubTab('consumibles')}
-          className={`rounded-xl py-2 text-xs font-bold transition-all ${
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-all ${
             subTab === 'consumibles' ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600'
           }`}
         >
-          🧴 Limpieza / Consum. ({consumibleBalances.length})
+          <SprayCan className="h-3.5 w-3.5 shrink-0" />
+          <span>Limpieza / Consum. ({consumibleBalances.length})</span>
         </button>
       </div>
 
@@ -203,13 +207,14 @@ export function InventarioPage({
             <button
               type="button"
               onClick={() => setOnlyLavanderia((v) => !v)}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
                 onlyLavanderia
                   ? 'bg-sky-600 text-white'
                   : 'border border-sky-200 bg-sky-50 text-sky-700'
               }`}
             >
-              🧺 Solo lavandería
+              <Droplets className="h-3.5 w-3.5" />
+              Solo lavandería
             </button>
           </div>
 
