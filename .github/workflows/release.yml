@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       min_native_version:
-        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 2)'
+        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 3)'
         required: false
-        default: '2'
+        default: '3'
       mandatory:
         description: '¿Forzar descarga de APK cuando se requiera cambio nativo?'
         required: false
@@ -77,10 +77,15 @@ jobs:
           VITE_GSHEET_TOKEN: ${{ secrets.GSHEET_TOKEN }}
         run: npm run build
 
-      - name: Package OTA bundle (dist-bundle.zip)
+      - name: Package OTA bundle (dist-bundle.zip) and compute SHA-256 checksum
+        id: bundle
         run: |
           cd dist
           zip -r ../dist-bundle.zip .
+          cd ..
+          CHECKSUM=$(sha256sum dist-bundle.zip | awk '{print $1}')
+          echo "checksum=${CHECKSUM}" >> "$GITHUB_OUTPUT"
+          echo "OTA bundle SHA-256: ${CHECKSUM}"
 
       - name: Sync Capacitor Android
         run: npx cap sync android
@@ -98,6 +103,7 @@ jobs:
           REL_NATIVE_CODE: ${{ steps.meta.outputs.native_code }}
           REL_MIN_NATIVE: ${{ steps.meta.outputs.min_native }}
           REL_MANDATORY: ${{ steps.meta.outputs.mandatory }}
+          REL_CHECKSUM: ${{ steps.bundle.outputs.checksum }}
           REL_NOTES: ${{ inputs.release_notes || 'Mejoras y correcciones en Mi Pañol.' }}
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk MiPanol.apk
@@ -107,9 +113,10 @@ jobs:
             const tag = process.env.REL_TAG;
             const manifest = {
               version: process.env.REL_VERSION,
-              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 2,
-              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 2,
+              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 3,
+              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 3,
               bundleUrl: `https://github.com/${repo}/releases/download/${tag}/dist-bundle.zip`,
+              bundleChecksum: process.env.REL_CHECKSUM || "",
               apkUrl: `https://github.com/${repo}/releases/download/${tag}/MiPanol.apk`,
               notes: process.env.REL_NOTES || "Mejoras y correcciones en Mi Pañol.",
               mandatory: process.env.REL_MANDATORY === "true",
@@ -126,7 +133,7 @@ jobs:
           body: |
             ${{ inputs.release_notes || 'Mejoras y correcciones en Mi Pañol.' }}
 
-            <!-- minNativeVersion:${{ steps.meta.outputs.min_native }} mandatory:${{ steps.meta.outputs.mandatory }} -->
+            <!-- minNativeVersion:${{ steps.meta.outputs.min_native }} mandatory:${{ steps.meta.outputs.mandatory }} bundleChecksum:${{ steps.bundle.outputs.checksum }} -->
           files: |
             dist-bundle.zip
             MiPanol.apk

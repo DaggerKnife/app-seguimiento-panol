@@ -10,6 +10,7 @@ export interface RemoteReleaseInfo {
   version: string;
   minNativeVersion: number;
   bundleUrl: string;
+  bundleChecksum: string;
   apkUrl: string;
   notes: string;
   mandatory: boolean;
@@ -74,10 +75,12 @@ export function initNativeUpdaterBoot(): void {
 function parseReleaseMetadataFromBody(body: string): {
   minNativeVersion: number;
   mandatory: boolean;
+  bundleChecksum: string;
   cleanNotes: string;
 } {
   let minNativeVersion = 2;
   let mandatory = false;
+  let bundleChecksum = '';
 
   const metaMatch = body.match(/<!--\s*([^>]+?)\s*-->/);
   if (metaMatch) {
@@ -86,13 +89,23 @@ function parseReleaseMetadataFromBody(body: string): {
     if (minNat) minNativeVersion = Math.max(1, parseInt(minNat[1], 10) || 2);
     const mand = meta.match(/mandatory\s*:\s*(true|false)/i);
     if (mand) mandatory = mand[1].toLowerCase() === 'true';
+    const csum = meta.match(/bundleChecksum\s*:\s*([a-f0-9]{64})/i);
+    if (csum) bundleChecksum = csum[1].toLowerCase();
   }
 
   const cleanNotes = body
     .replace(/<!--[\s\S]*?-->/g, '')
     .trim();
 
-  return { minNativeVersion, mandatory, cleanNotes };
+  return { minNativeVersion, mandatory, bundleChecksum, cleanNotes };
+}
+
+function normalizeSha256(val: unknown): string {
+  const s = String(val || '')
+    .trim()
+    .replace(/^sha256:/i, '')
+    .toLowerCase();
+  return /^[a-f0-9]{64}$/.test(s) ? s : '';
 }
 
 function parseRemoteManifest(raw: Record<string, unknown>): RemoteReleaseInfo | null {
@@ -102,6 +115,7 @@ function parseRemoteManifest(raw: Record<string, unknown>): RemoteReleaseInfo | 
       version: raw.version.trim().replace(/^v/i, ''),
       minNativeVersion: Math.max(1, Number(raw.minNativeVersion) || 1),
       bundleUrl: String(raw.bundleUrl || '').trim(),
+      bundleChecksum: normalizeSha256(raw.bundleChecksum ?? raw.checksum),
       apkUrl: String(raw.apkUrl || '').trim(),
       notes: String(raw.notes || '').trim(),
       mandatory: Boolean(raw.mandatory),
@@ -113,7 +127,11 @@ function parseRemoteManifest(raw: Record<string, unknown>): RemoteReleaseInfo | 
   if (typeof raw.tag_name === 'string' && raw.tag_name.trim()) {
     const version = raw.tag_name.trim().replace(/^v/i, '');
     const assets = Array.isArray(raw.assets)
-      ? (raw.assets as Array<{ name?: string; browser_download_url?: string }>)
+      ? (raw.assets as Array<{
+          name?: string;
+          browser_download_url?: string;
+          digest?: string;
+        }>)
       : [];
 
     const bundleAsset = assets.find((a) =>
@@ -123,14 +141,16 @@ function parseRemoteManifest(raw: Record<string, unknown>): RemoteReleaseInfo | 
       String(a.name || '').toLowerCase().endsWith('.apk')
     );
 
-    const { minNativeVersion, mandatory, cleanNotes } = parseReleaseMetadataFromBody(
-      String(raw.body || '')
-    );
+    const { minNativeVersion, mandatory, bundleChecksum, cleanNotes } =
+      parseReleaseMetadataFromBody(String(raw.body || ''));
+
+    const resolvedChecksum = bundleChecksum || normalizeSha256(bundleAsset?.digest);
 
     return {
       version,
       minNativeVersion,
       bundleUrl: String(bundleAsset?.browser_download_url || '').trim(),
+      bundleChecksum: resolvedChecksum,
       apkUrl: String(apkAsset?.browser_download_url || raw.html_url || '').trim(),
       notes: cleanNotes || `Versión ${version} disponible.`,
       mandatory,
@@ -226,11 +246,12 @@ export async function checkForAppUpdate(timeoutMs = 4500): Promise<UpdateCheckOu
       };
     }
 
-    // Si la versión nueva exige un cambio nativo Android (o no tiene bundle OTA), ofrecer APK (Opción 2)
+    // Si la versión nueva exige un cambio nativo Android (o no tiene bundle OTA + checksum SHA-256), ofrecer APK (Opción 2)
     if (
       !Capacitor.isNativePlatform() ||
       release.minNativeVersion > APP_NATIVE_VERSION ||
-      !release.bundleUrl
+      !release.bundleUrl ||
+      !release.bundleChecksum
     ) {
       if (!release.apkUrl) {
         return {
@@ -278,8 +299,8 @@ export async function applyOtaUpdate(
   if (!Capacitor.isNativePlatform()) {
     throw new Error('Las actualizaciones OTA solo aplican en la app Android instalada.');
   }
-  if (!release.bundleUrl) {
-    throw new Error('No se encontró el archivo bundle (.zip) en el Release.');
+  if (!release.bundleUrl || !release.bundleChecksum) {
+    throw new Error('El Release no incluye bundle OTA o checksum SHA-256 válido.');
   }
 
   let listenerHandle: { remove: () => Promise<void> } | null = null;
@@ -293,6 +314,7 @@ export async function applyOtaUpdate(
     const bundle = await CapacitorUpdater.download({
       url: release.bundleUrl,
       version: release.version,
+      checksum: release.bundleChecksum,
     });
 
     onProgress?.(100);
