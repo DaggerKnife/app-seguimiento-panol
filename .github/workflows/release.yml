@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       min_native_version:
-        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 4)'
+        description: 'Versión nativa mínima (subir solo si hubo cambio nativo Android; por defecto 5)'
         required: false
-        default: '4'
+        default: '5'
       mandatory:
         description: '¿Forzar descarga de APK cuando se requiera cambio nativo?'
         required: false
@@ -90,13 +90,38 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Build Debug APK
+      - name: Decode Android signing keystore (if configured in Secrets)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/mi-panol-release.keystore
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Keystore fijo restaurado para firma release."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 no configurado; compilando Debug APK."
+          fi
+
+      - name: Build Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_FILE: mi-panol-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../MiPanol.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../MiPanol.apk
+          fi
 
-      - name: Prepare release artifacts (MiPanol.apk + version.json)
+      - name: Prepare release artifacts (version.json)
         env:
           REL_VERSION: ${{ steps.meta.outputs.version }}
           REL_TAG: ${{ steps.meta.outputs.tag }}
@@ -106,15 +131,14 @@ jobs:
           REL_CHECKSUM: ${{ steps.bundle.outputs.checksum }}
           REL_NOTES: ${{ inputs.release_notes || 'Mejoras y correcciones en Mi Pañol.' }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk MiPanol.apk
           node -e '
             const fs = require("fs");
             const repo = process.env.GITHUB_REPOSITORY;
             const tag = process.env.REL_TAG;
             const manifest = {
               version: process.env.REL_VERSION,
-              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 4,
-              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 4,
+              nativeVersion: Number(process.env.REL_NATIVE_CODE) || 5,
+              minNativeVersion: Number(process.env.REL_MIN_NATIVE) || 5,
               bundleUrl: `https://github.com/${repo}/releases/download/${tag}/dist-bundle.zip`,
               bundleChecksum: process.env.REL_CHECKSUM || "",
               apkUrl: `https://github.com/${repo}/releases/download/${tag}/MiPanol.apk`,

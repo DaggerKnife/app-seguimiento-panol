@@ -5,8 +5,8 @@
  * - APP_NATIVE_VERSION: versión entera del shell Android (coincide con versionCode en android/app/build.gradle).
  *   Solo se sube cuando se agregan plugins nativos o permisos Android (dispara aviso APK - Opción 2).
  */
-export const APP_WEB_VERSION = '1.2.0';
-export const APP_NATIVE_VERSION = 4;
+export const APP_WEB_VERSION = '1.2.1';
+export const APP_NATIVE_VERSION = 5;
 
 export const DEFAULT_UPDATE_MANIFEST_URL =
   'https://api.github.com/repos/DaggerKnife/app-seguimiento-panol/releases/latest';

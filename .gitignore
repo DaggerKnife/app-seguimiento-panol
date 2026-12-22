@@ -23,8 +23,12 @@ dist-ssr
 *.sln
 *.sw?
 
-# Android build artifacts
+# Android build artifacts & signing secrets
 android/app/build/
 android/.gradle/
 android/local.properties
+android/keystore.properties
+*.keystore
+*.jks
+*.base64.txt
 apk/*.apk
